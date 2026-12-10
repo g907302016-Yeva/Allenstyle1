@@ -6,6 +6,38 @@
 
 ---
 
+## 效果预览（实片直出）
+
+> 以下动图与 24 帧总览均直接截取自本 Skill 完整跑通 V7 流程与 Gate 6 终审签收的实片案例（9:16 竖屏 · 97 秒全流程代码生成 + 实拍融合）：
+
+<table>
+  <tr>
+    <td align="center" width="33%">
+      <img src="./assets/preview-01-hook-pan.gif" alt="开篇反差钩子与对角俯拍平移" width="270" /><br />
+      <b>① 开篇钩子 × 对角俯拍 × 颈部微晃</b><br />
+      <sub>黑金 G.O.A.T 头部独立微晃 → 右下对角无缝俯拍切入 1978 档案纸与落选红章</sub>
+    </td>
+    <td align="center" width="33%">
+      <img src="./assets/preview-02-pinned-anchor.gif" alt="固定锚定连续舞台与抽象具象化" width="270" /><br />
+      <b>② 固定锚定连续舞台 × 抽象具象化</b><br />
+      <sub>同一双黑红球鞋始终在场居中放大（零消失重现），人物左出、人群从底边平地升起</sub>
+    </td>
+    <td align="center" width="33%">
+      <img src="./assets/preview-03-mixed-media.gif" alt="8 方向俯拍与 35mm 实拍融合" width="270" /><br />
+      <b>③ 8 方向俯拍 × 35mm 实拍融合</b><br />
+      <sub>98 绝杀突破 → 右上切入玻璃篮板跳投 + 35mm 实拍穿网窗 → 左上切入第二个三连冠</sub>
+    </td>
+  </tr>
+</table>
+
+### 全片 24 帧节奏、色板与混合媒介总览
+
+<p align="center">
+  <img src="./assets/preview-storyboard-24.jpg" alt="全片 24 帧视觉与节奏总览" width="960" />
+</p>
+
+---
+
 ## 核心特性（V7 终版七大铁律）
 
 1. **零 AI 味真人口播 + 逗号级拆镜（8–14 字法则）**
@@ -32,6 +64,7 @@ editorial-collage-doc/
 ├── SKILL.md                                  # Agent 技能主入口（触发条件、七大铁律与六阶段流水线）
 ├── README.md
 ├── LICENSE                                   # MIT License
+├── assets/                                   # GitHub README 效果预览动图（GIF）与 24 帧总览图
 ├── references/
 │   ├── 01-editorial-aesthetics-and-script.md # 真人感文案、逗号拆镜、抽象具象化词典与版式安全区
 │   ├── 02-camera-motion-and-continuity.md    # 8 方向俯拍数学模型、四层速度差、固定锚定与错峰两拍
