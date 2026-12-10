@@ -1,4 +1,4 @@
-# Editorial Collage Doc — 纸媒拼贴 × 8 方向俯拍相机 × 混合媒介纪录短视频 Agent Skill
+# Allenstyle1 — 纸媒拼贴 × 8 方向俯拍相机 × 混合媒介纪录短视频 Agent Skill
 
 一套基于 **Remotion** 的竖屏（9:16）人物传记 / 商业故事 / 历史纪录短视频工业化 Agent Skill。
 
@@ -60,7 +60,7 @@
 ## 目录结构
 
 ```text
-editorial-collage-doc/
+Allenstyle1/
 ├── SKILL.md                                  # Agent 技能主入口（触发条件、七大铁律与六阶段流水线）
 ├── README.md
 ├── LICENSE                                   # MIT License
@@ -91,19 +91,19 @@ editorial-collage-doc/
 
 ```bash
 # Antigravity 全局技能目录
-git clone https://github.com/g907302016-Yeva/editorial-collage-doc.git \
-  ~/.gemini/config/skills/editorial-collage-doc
+git clone https://github.com/g907302016-Yeva/Allenstyle1.git \
+  ~/.gemini/config/skills/Allenstyle1
 
 # 或安装到项目工作区 .agents/skills/
-git clone https://github.com/g907302016-Yeva/editorial-collage-doc.git \
-  .agents/skills/editorial-collage-doc
+git clone https://github.com/g907302016-Yeva/Allenstyle1.git \
+  .agents/skills/Allenstyle1
 ```
 
 ### 2. 直接在对话中触发
 
 安装后，在对话中直接提出需求即可自动唤醒本技能：
-- 「用纸媒拼贴俯拍风格，做一个关于【某人物/商业故事】的竖屏纪录短视频」
-- 「按 editorial-collage-doc 技能的标准，帮我把这段生平故事做成带实拍视频、8 方向俯拍转场和分身质检的 Remotion 短片」
+- 「用 Allenstyle1 风格，做一个关于【某人物/商业故事】的竖屏纪录短视频」
+- 「按 Allenstyle1 技能的标准，帮我把这段生平故事做成带实拍视频、8 方向俯拍转场和分身质检的 Remotion 短片」
 
 ### 3. 常用脚本示例
 
