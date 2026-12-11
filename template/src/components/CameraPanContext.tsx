@@ -1,4 +1,5 @@
 import React, { createContext, useContext } from "react";
+import { Easing, interpolate, useCurrentFrame } from "remotion";
 
 /**
  * 全 8 方向俯拍运动控制相机移动方向（正四向 + 四对角，告别呆板上下左右！）
@@ -12,6 +13,131 @@ export type PanDir =
   | "up-left"
   | "down-right"
   | "down-left";
+
+/**
+ * V8 三层光学入镜层级：
+ * - near (近景层 depth >= 1.35): 离镜头最近、速度最快（14 帧），从镜头左/右旁边超大强虚化（blur 14px->0, scale 1.36->1）迅猛抽焦入镜！
+ * - mid  (中景层 0.85 < depth < 1.35): 焦平面中速（20 帧），自由沿 8 个方向之一稳健滑入镜！
+ * - far  (底层/远景 depth <= 0.85): 离镜头最远、速度最慢（28 帧），仿佛从深处远方由小到大、微虚化推进镜头（scale 0.72->1, blur 6.5px->0）！
+ */
+export type EntranceTier = "near" | "mid" | "far" | "none";
+
+const DIR_UNIT: Record<PanDir, { ux: number; uy: number }> = {
+  right: { ux: 1, uy: 0 },
+  left: { ux: -1, uy: 0 },
+  down: { ux: 0, uy: 1 },
+  up: { ux: 0, uy: -1 },
+  "up-right": { ux: 0.707, uy: -0.707 },
+  "up-left": { ux: -0.707, uy: -0.707 },
+  "down-right": { ux: 0.707, uy: 0.707 },
+  "down-left": { ux: -0.707, uy: 0.707 },
+};
+
+export function resolveEntranceTier(depth: number, explicit?: EntranceTier): EntranceTier {
+  if (explicit) return explicit;
+  if (depth >= 1.35) return "near";
+  if (depth <= 0.85) return "far";
+  return "mid";
+}
+
+/**
+ * V8 统一三层光学入镜计算钩子（严格保持“近快远慢”时间差：近 14f < 中 20f < 远 28f）：
+ */
+export function useLayeredEntrance(opts: {
+  depth: number;
+  enterFrame?: number;
+  tier?: EntranceTier;
+  enterDir?: PanDir;
+  nearSide?: -1 | 1;
+  nearScale?: number;
+  nearBlur?: number;
+  farScale?: number;
+  midDist?: number;
+}): {
+  tx: number;
+  ty: number;
+  scale: number;
+  blur: number;
+  opacity: number;
+  tier: EntranceTier;
+} {
+  const frame = useCurrentFrame();
+  const tier = resolveEntranceTier(opts.depth, opts.tier);
+  if (tier === "none") {
+    return { tx: 0, ty: 0, scale: 1, blur: 0, opacity: 1, tier };
+  }
+
+  const enterFrame = opts.enterFrame ?? 0;
+  const age = frame - enterFrame;
+  if (age < 0) {
+    return { tx: 0, ty: 0, scale: 1, blur: 0, opacity: 0, tier };
+  }
+
+  // 1) 近景层（最靠近镜头）：14 帧迅猛从镜头左/右旁边超大强虚化抽焦掠入！
+  if (tier === "near") {
+    const dur = 14;
+    if (age >= dur) return { tx: 0, ty: 0, scale: 1, blur: 0, opacity: 1, tier };
+    const p = interpolate(age, [0, dur], [0, 1], {
+      extrapolateLeft: "clamp",
+      extrapolateRight: "clamp",
+      easing: Easing.out(Easing.cubic),
+    });
+    const inv = 1 - p;
+    const side = opts.nearSide ?? 1;
+    const nScale = opts.nearScale ?? 1.36;
+    const nBlur = opts.nearBlur ?? 14;
+    return {
+      tx: side * 265 * inv,
+      ty: -38 * inv,
+      scale: 1 + (nScale - 1) * inv,
+      blur: nBlur * Math.pow(inv, 1.3),
+      opacity: interpolate(age, [0, 4], [0, 1], { extrapolateRight: "clamp" }),
+      tier,
+    };
+  }
+
+  // 2) 最底层（远景层）：28 帧舒缓从深处远方由小到大、轻空气虚化推进镜头！
+  if (tier === "far") {
+    const dur = 28;
+    if (age >= dur) return { tx: 0, ty: 0, scale: 1, blur: 0, opacity: 1, tier };
+    const p = interpolate(age, [0, dur], [0, 1], {
+      extrapolateLeft: "clamp",
+      extrapolateRight: "clamp",
+      easing: Easing.out(Easing.cubic),
+    });
+    const inv = 1 - p;
+    const fScale = opts.farScale ?? 0.72;
+    return {
+      tx: 0,
+      ty: 18 * inv,
+      scale: fScale + (1 - fScale) * p,
+      blur: 6.5 * Math.pow(inv, 1.15),
+      opacity: interpolate(age, [0, 10], [0, 1], { extrapolateRight: "clamp" }),
+      tier,
+    };
+  }
+
+  // 3) 中间层（焦平面）：20 帧中速沿 8 个方向之一自由滑入焦平面！
+  const dur = 20;
+  if (age >= dur) return { tx: 0, ty: 0, scale: 1, blur: 0, opacity: 1, tier };
+  const p = interpolate(age, [0, dur], [0, 1], {
+    extrapolateLeft: "clamp",
+    extrapolateRight: "clamp",
+    easing: Easing.out(Easing.cubic),
+  });
+  const inv = 1 - p;
+  const dir = opts.enterDir ?? "down-right";
+  const { ux, uy } = DIR_UNIT[dir];
+  const dist = opts.midDist ?? 255;
+  return {
+    tx: ux * dist * inv,
+    ty: uy * dist * inv,
+    scale: 0.94 + 0.06 * p,
+    blur: 3.2 * inv,
+    opacity: interpolate(age, [0, 5], [0, 1], { extrapolateRight: "clamp" }),
+    tier,
+  };
+}
 
 /**
  * 将 8 方向映射为 9:16 竖屏焦平面 (1.0×) 相机位移向量 (dx, dy)
@@ -159,17 +285,54 @@ export function getBackdropRevealMask(pan: CameraPanState): string | undefined {
 }
 
 /**
- * 通用光学深度层包装器：让场景内任意元素自动以指定光学景深参与 8 方向俯拍相机平移！
+ * 通用光学深度层包装器：让场景内任意元素自动以指定光学景深参与 8 方向俯拍相机平移，
+ * 并可选开启 V8 三层光学入镜（entrance: "near" | "mid" | "far" | "none"）！
  */
 export const DepthLayer: React.FC<{
   depth: number;
   zIndex?: number;
   fadeDuringPan?: boolean;
   fastExitFade?: boolean;
+  entrance?: EntranceTier;
+  enterFrame?: number;
+  enterDir?: PanDir;
+  nearSide?: -1 | 1;
+  nearScale?: number;
+  nearBlur?: number;
+  farScale?: number;
+  midDist?: number;
+  origin?: string;
   style?: React.CSSProperties;
   children: React.ReactNode;
-}> = ({ depth, zIndex, fadeDuringPan = false, fastExitFade = false, style, children }) => {
+}> = ({
+  depth,
+  zIndex,
+  fadeDuringPan = false,
+  fastExitFade = false,
+  entrance = "none",
+  enterFrame = 0,
+  enterDir,
+  nearSide,
+  nearScale,
+  nearBlur,
+  farScale,
+  midDist,
+  origin = "50% 48%",
+  style,
+  children,
+}) => {
   const { tx, ty, scale, blur, isMoving, pan } = useCameraLayerTransform(depth);
+  const ent = useLayeredEntrance({
+    depth,
+    enterFrame,
+    tier: entrance,
+    enterDir,
+    nearSide,
+    nearScale: nearScale ?? 1.24,
+    nearBlur,
+    farScale,
+    midDist,
+  });
 
   let extraOpacity = 1;
   if (fastExitFade) {
@@ -186,6 +349,12 @@ export const DepthLayer: React.FC<{
     }
   }
 
+  const totalTx = tx + ent.tx;
+  const totalTy = ty + ent.ty;
+  const totalScale = scale * ent.scale;
+  const totalBlur = blur + ent.blur;
+  const hasTransform = isMoving || Math.abs(ent.tx) > 0.1 || Math.abs(ent.ty) > 0.1 || Math.abs(ent.scale - 1) > 0.001;
+
   return (
     <div
       style={{
@@ -193,12 +362,12 @@ export const DepthLayer: React.FC<{
         inset: 0,
         pointerEvents: "none",
         zIndex,
-        opacity: extraOpacity,
-        transform: isMoving
-          ? `translate(${tx.toFixed(1)}px, ${ty.toFixed(1)}px) scale(${scale.toFixed(4)})`
+        opacity: extraOpacity * ent.opacity,
+        transform: hasTransform
+          ? `translate(${totalTx.toFixed(1)}px, ${totalTy.toFixed(1)}px) scale(${totalScale.toFixed(4)})`
           : undefined,
-        transformOrigin: "50% 48%",
-        filter: blur > 0.35 ? `blur(${blur.toFixed(2)}px)` : undefined,
+        transformOrigin: origin,
+        filter: totalBlur > 0.35 ? `blur(${totalBlur.toFixed(2)}px)` : undefined,
         ...style,
       }}
     >

@@ -322,16 +322,16 @@ export const DocSubtitle: React.FC<{
 
   return (
     <>
-      {/* 视口固定底部字幕暗角保护罩（严禁随相机移动，确保 8 方向对角转场瞬间字幕安全区依然 100% 纯净高对比！） */}
+      {/* 视口固定底部字幕暗角保护罩（严禁随相机移动，抬高柔暗过渡确保浅米白纸底与深色底字幕反差同样锐利！） */}
       <div
         style={{
           position: "absolute",
           left: 0,
           right: 0,
           bottom: 0,
-          height: 540,
+          height: 590,
           background:
-            "linear-gradient(to top, rgba(10,11,14,0.96) 0%, rgba(10,11,14,0.84) 56%, rgba(10,11,14,0) 100%)",
+            "linear-gradient(to top, rgba(10,11,14,0.97) 0%, rgba(10,11,14,0.88) 60%, rgba(10,11,14,0) 100%)",
           zIndex: 68,
           pointerEvents: "none",
         }}

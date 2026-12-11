@@ -4,17 +4,19 @@ import {
   CameraPanProvider,
   CameraPanState,
   DepthLayer,
+  EntranceTier,
   getBackdropRevealMask,
   getPanVector,
   PanDir,
   useCameraLayerTransform,
   useCameraPan,
+  useLayeredEntrance,
 } from "./CameraPanContext";
 import characterRigsRaw from "./characterRigs.json";
 import { CN_DISPLAY, CN_SANS, MONO, PALETTE, SERIF } from "./DesignSystem";
 
 export { DepthLayer };
-export type { PanDir };
+export type { EntranceTier, PanDir };
 
 interface RigSpec {
   head: string;
@@ -99,8 +101,10 @@ export const OverheadSubBeatPan: React.FC<{
 };
 
 /**
- * 2.5D 光学深度速度差容器：
- * 静止停顿时自带独立缓移微缩放；俯拍相机转场时按 depth（L2≈0.68 / L3≈1.08 / L4≈1.68）自动叠加近快远慢视差与快门动感模糊！
+ * 2.5D 光学深度速度差容器（V8 内置三层光学入镜）：
+ * - depth <= 0.85 (底层/远景): 28 帧从远处缩放浮现推进 (0.72->1.00 + 轻空气虚化)
+ * - 0.85 < depth < 1.35 (中景): 20 帧沿 8 方向之一滑入
+ * - depth >= 1.35 (近景): 14 帧从镜头旁超大强虚化抽焦掠入 (1.24->1.00 + blur 14px->0)
  */
 export const ParallaxLayer: React.FC<{
   startFrame?: number;
@@ -111,6 +115,10 @@ export const ParallaxLayer: React.FC<{
   durationFrames?: number;
   depth?: number;
   zIndex?: number;
+  entrance?: EntranceTier;
+  enterDir?: PanDir;
+  nearSide?: -1 | 1;
+  origin?: string;
   style?: React.CSSProperties;
   children: React.ReactNode;
 }> = ({
@@ -122,16 +130,31 @@ export const ParallaxLayer: React.FC<{
   durationFrames = 120,
   depth = 0.72,
   zIndex,
+  entrance,
+  enterDir,
+  nearSide,
+  origin = "50% 45%",
   style,
   children,
 }) => {
   const frame = useCurrentFrame();
   const cam = useCameraLayerTransform(depth);
+  const ent = useLayeredEntrance({
+    depth,
+    enterFrame: startFrame,
+    tier: entrance,
+    enterDir,
+    nearSide: nearSide ?? (driftX < 0 ? 1 : -1),
+    nearScale: 1.24,
+    nearBlur: 13,
+    farScale: 0.74,
+  });
   const age = Math.max(0, frame - startFrame);
   const p = Math.min(1, age / Math.max(1, durationFrames));
-  const tx = driftX * p + cam.tx;
-  const ty = driftY * p + cam.ty;
-  const sc = (scaleFrom + (scaleTo - scaleFrom) * p) * cam.scale;
+  const tx = driftX * p + cam.tx + ent.tx;
+  const ty = driftY * p + cam.ty + ent.ty;
+  const sc = (scaleFrom + (scaleTo - scaleFrom) * p) * cam.scale * ent.scale;
+  const totalBlur = cam.blur + ent.blur;
 
   return (
     <div
@@ -140,9 +163,10 @@ export const ParallaxLayer: React.FC<{
         inset: 0,
         pointerEvents: "none",
         zIndex,
+        opacity: ent.opacity,
         transform: `translate(${tx.toFixed(2)}px, ${ty.toFixed(2)}px) scale(${sc.toFixed(4)})`,
-        transformOrigin: "50% 45%",
-        filter: cam.blur > 0.35 ? `blur(${cam.blur.toFixed(2)}px)` : undefined,
+        transformOrigin: origin,
+        filter: totalBlur > 0.35 ? `blur(${totalBlur.toFixed(2)}px)` : undefined,
         ...style,
       }}
     >
@@ -286,6 +310,8 @@ export const HeroCutout: React.FC<{
   headAmpDeg?: number;
   swayDeg?: number;
   enterFrame?: number;
+  enterDir?: PanDir;
+  entrance?: EntranceTier;
   scale?: number;
   rotateDeg?: number;
   driftX?: number;
@@ -308,6 +334,8 @@ export const HeroCutout: React.FC<{
   headAmpDeg = 2.6,
   swayDeg = 0.55,
   enterFrame = 0,
+  enterDir = "down",
+  entrance = "mid",
   scale = 1,
   rotateDeg = 0,
   driftX = 14,
@@ -320,18 +348,20 @@ export const HeroCutout: React.FC<{
   const frame = useCurrentFrame();
   const { fps } = useVideoConfig();
   const cam = useCameraLayerTransform(depth);
-  const age = Math.max(0, frame - enterFrame);
-  const pop = spring({
-    frame: age,
-    fps,
-    config: { damping: 16, stiffness: 210, mass: 0.7 },
+  const ent = useLayeredEntrance({
+    depth,
+    enterFrame,
+    tier: entrance,
+    enterDir,
+    midDist: 235,
   });
+  const age = Math.max(0, frame - enterFrame);
   const t = frame / fps;
-  // L3 主角独立持续缓推放大 + 缓慢平移 + 相机焦平面 1.08× 丝滑位移！
+  // L3 主角：中景 8 方向自由入镜 + 持续缓推放大 + 缓慢平移 + 相机焦平面 1.08× 丝滑位移！
   const moveP = Math.min(1.25, age / 115);
-  const slowZoom = (1 + zoomRate * moveP) * cam.scale;
-  const slowX = driftX * moveP + cam.tx;
-  const slowY = driftY * moveP + cam.ty;
+  const slowZoom = (1 + zoomRate * moveP) * cam.scale * ent.scale;
+  const slowX = driftX * moveP + cam.tx + ent.tx;
+  const slowY = driftY * moveP + cam.ty + ent.ty;
 
   // 躯干极轻微呼吸与整体微晃
   const bodySway = Math.sin(t * 1.35 + phaseOffset) * swayDeg;
@@ -347,7 +377,8 @@ export const HeroCutout: React.FC<{
   const maskStr = fadeBottom
     ? `linear-gradient(to bottom, rgba(0,0,0,1) 0%, rgba(0,0,0,1) ${fadeStartPct}%, rgba(0,0,0,0) ${fadeEndPct}%)`
     : undefined;
-  const blurStr = cam.blur > 0.35 ? ` blur(${cam.blur.toFixed(2)}px)` : "";
+  const totalBlur = cam.blur + ent.blur;
+  const blurStr = totalBlur > 0.35 ? ` blur(${totalBlur.toFixed(2)}px)` : "";
   const imgFilter = `${grayscale ? "grayscale(100%) contrast(1.16)" : "contrast(1.06)"} drop-shadow(0 22px 38px rgba(0,0,0,0.56))${blurStr}`;
 
   const rig = CHARACTER_RIGS[asset];
@@ -364,11 +395,11 @@ export const HeroCutout: React.FC<{
         height,
         zIndex,
         pointerEvents: "none",
-        transform: `translate(${slowX.toFixed(2)}px, ${(interpolate(pop, [0, 1], [44, 0]) + slowY).toFixed(2)}px) rotate(${(
+        transform: `translate(${slowX.toFixed(2)}px, ${slowY.toFixed(2)}px) rotate(${(
           rotateDeg + bodySway
-        ).toFixed(2)}deg) scale(${(scale * slowZoom * interpolate(pop, [0, 1], [0.95, 1])).toFixed(4)})`,
+        ).toFixed(2)}deg) scale(${(scale * slowZoom).toFixed(4)})`,
         transformOrigin: "50% 82%",
-        opacity: interpolate(age, [0, 4], [0, 1], { extrapolateRight: "clamp" }),
+        opacity: ent.opacity,
         WebkitMaskImage: maskStr,
         maskImage: maskStr,
         ...style,
@@ -421,6 +452,9 @@ export const CutoutProp: React.FC<{
   y: number;
   enterFrame?: number;
   exitFrame?: number;
+  enterDir?: PanDir;
+  entrance?: EntranceTier;
+  nearSide?: -1 | 1;
   fromX?: number;
   fromY?: number;
   exitX?: number;
@@ -442,8 +476,9 @@ export const CutoutProp: React.FC<{
   y,
   enterFrame = 0,
   exitFrame,
-  fromX = 0,
-  fromY = 60,
+  enterDir,
+  entrance,
+  nearSide,
   exitX = 0,
   exitY = -120,
   driftX = -26,
@@ -461,14 +496,20 @@ export const CutoutProp: React.FC<{
   const stopF = useStopMotionFrame(3);
   const { fps } = useVideoConfig();
   const cam = useCameraLayerTransform(depth);
+  const autoSide: -1 | 1 = nearSide ?? (x + width / 2 < 540 ? -1 : 1);
+  const ent = useLayeredEntrance({
+    depth,
+    enterFrame,
+    tier: entrance,
+    enterDir: enterDir ?? (autoSide < 0 ? "down-left" : "up-right"),
+    nearSide: autoSide,
+    nearScale: 1.4,
+    nearBlur: 15,
+    midDist: 230,
+  });
 
   if (frame < enterFrame) return null;
   const age = frame - enterFrame;
-  const inP = spring({
-    frame: age,
-    fps,
-    config: { damping: 14, stiffness: 250, mass: 0.6 },
-  });
 
   let outP = 0;
   if (exitFrame !== undefined && frame >= exitFrame) {
@@ -479,16 +520,13 @@ export const CutoutProp: React.FC<{
     if (outP >= 1) return null;
   }
 
-  // L4 近景道具：静止时 1.5× 持续漂移，相机俯拍平移时以 1.72× 最快速度甩掠过镜头！
+  // 近景道具：14f 镜头旁虚化抽焦掠入；中景道具：20f 自由 8 方向入镜；全员保持近快远慢视差！
   const moveP = Math.min(1.2, age / 100);
-  const dx = interpolate(inP, [0, 1], [fromX, 0]) + driftX * moveP + interpolate(outP, [0, 1], [0, exitX]) + cam.tx;
-  const dy = interpolate(inP, [0, 1], [fromY, 0]) + driftY * moveP + interpolate(outP, [0, 1], [0, exitY]) + cam.ty;
+  const dx = ent.tx + driftX * moveP + interpolate(outP, [0, 1], [0, exitX]) + cam.tx;
+  const dy = ent.ty + driftY * moveP + interpolate(outP, [0, 1], [0, exitY]) + cam.ty;
   const wig = Math.sin((stopF / fps) * 4.0 + x * 0.03) * wiggleDeg;
-  const sc =
-    interpolate(inP, [0, 1], [0.76, 1]) *
-    (1 + zoomRate * moveP) *
-    interpolate(outP, [0, 1], [1, 0.82]) *
-    cam.scale;
+  const sc = ent.scale * (1 + zoomRate * moveP) * interpolate(outP, [0, 1], [1, 0.82]) * cam.scale;
+  const totalBlur = cam.blur + ent.blur;
 
   return (
     <div
@@ -499,11 +537,11 @@ export const CutoutProp: React.FC<{
         width,
         zIndex,
         pointerEvents: "none",
-        opacity: opacity * interpolate(age, [0, 3], [0, 1], { extrapolateRight: "clamp" }) * (1 - outP),
+        opacity: opacity * ent.opacity * (1 - outP),
         transform: `translate(${dx.toFixed(2)}px, ${dy.toFixed(2)}px) rotate(${(rotateDeg + wig).toFixed(2)}deg) scale(${
           flipX ? -sc : sc
         }, ${sc})`,
-        filter: cam.blur > 0.35 ? `blur(${cam.blur.toFixed(2)}px)` : undefined,
+        filter: totalBlur > 0.35 ? `blur(${totalBlur.toFixed(2)}px)` : undefined,
         ...style,
       }}
     >
@@ -536,6 +574,9 @@ export const TornNewsStrip: React.FC<{
   rotateDeg?: number;
   enterFrame?: number;
   exitFrame?: number;
+  enterDir?: PanDir;
+  entrance?: EntranceTier;
+  nearSide?: -1 | 1;
   driftX?: number;
   driftY?: number;
   depth?: number;
@@ -552,6 +593,9 @@ export const TornNewsStrip: React.FC<{
   rotateDeg = -1.5,
   enterFrame = 0,
   exitFrame,
+  enterDir,
+  entrance,
+  nearSide,
   driftX = 16,
   driftY = -8,
   depth = 1.48,
@@ -560,11 +604,19 @@ export const TornNewsStrip: React.FC<{
   zIndex = 32,
 }) => {
   const frame = useCurrentFrame();
-  const { fps } = useVideoConfig();
   const cam = useCameraLayerTransform(depth);
+  const autoSide: -1 | 1 = nearSide ?? (x + width / 2 > 560 ? 1 : driftX >= 0 ? -1 : 1);
+  const ent = useLayeredEntrance({
+    depth,
+    enterFrame,
+    tier: entrance,
+    enterDir: enterDir ?? (autoSide < 0 ? "left" : "right"),
+    nearSide: autoSide,
+    nearScale: 1.18,
+    nearBlur: 12,
+  });
   if (frame < enterFrame) return null;
   const age = frame - enterFrame;
-  const pop = spring({ frame: age, fps, config: { damping: 15, stiffness: 250 } });
   let outP = 0;
   if (exitFrame !== undefined && frame >= exitFrame) {
     outP = interpolate(frame, [exitFrame, exitFrame + 8], [0, 1], {
@@ -574,6 +626,7 @@ export const TornNewsStrip: React.FC<{
     if (outP >= 1) return null;
   }
   const moveP = Math.min(1.2, age / 120);
+  const totalBlur = cam.blur + ent.blur;
 
   return (
     <div
@@ -583,18 +636,18 @@ export const TornNewsStrip: React.FC<{
         top: y,
         width,
         zIndex,
-        filter: `drop-shadow(0 16px 30px rgba(0,0,0,0.48))${cam.blur > 0.35 ? ` blur(${cam.blur.toFixed(2)}px)` : ""}`,
-        transform: `translate(${(driftX * moveP + cam.tx).toFixed(2)}px, ${(
-          interpolate(pop, [0, 1], [38, 0]) +
+        filter: `drop-shadow(0 16px 30px rgba(0,0,0,0.48))${totalBlur > 0.35 ? ` blur(${totalBlur.toFixed(2)}px)` : ""}`,
+        transform: `translate(${(ent.tx + driftX * moveP + cam.tx).toFixed(2)}px, ${(
+          ent.ty +
           driftY * moveP -
           outP * 80 +
           cam.ty
         ).toFixed(2)}px) rotate(${rotateDeg}deg) scale(${(
-          interpolate(pop, [0, 1], [0.92, 1]) *
+          ent.scale *
           (1 + 0.035 * moveP) *
           cam.scale
         ).toFixed(4)})`,
-        opacity: interpolate(age, [0, 3], [0, 1], { extrapolateRight: "clamp" }) * (1 - outP),
+        opacity: ent.opacity * (1 - outP),
         pointerEvents: "none",
       }}
     >
@@ -664,6 +717,9 @@ export const NewspaperFrontPage: React.FC<{
   width: number;
   rotateDeg?: number;
   enterFrame?: number;
+  enterDir?: PanDir;
+  entrance?: EntranceTier;
+  nearSide?: -1 | 1;
   driftX?: number;
   driftY?: number;
   depth?: number;
@@ -680,6 +736,9 @@ export const NewspaperFrontPage: React.FC<{
   width,
   rotateDeg = -2,
   enterFrame = 0,
+  enterDir,
+  entrance,
+  nearSide,
   driftX = -18,
   driftY = 10,
   depth = 0.76,
@@ -688,12 +747,24 @@ export const NewspaperFrontPage: React.FC<{
   opacity = 1,
 }) => {
   const frame = useCurrentFrame();
-  const { fps } = useVideoConfig();
   const cam = useCameraLayerTransform(depth);
+  const autoSide: -1 | 1 = nearSide ?? (x + width / 2 < 540 ? -1 : 1);
+  // depth === 0 表示已处于外层容器内，默认不重复叠加入镜（除非显式指定 entrance）
+  const effectiveTier: EntranceTier | undefined = entrance ?? (depth === 0 ? "none" : undefined);
+  const ent = useLayeredEntrance({
+    depth: depth === 0 ? 1.0 : depth,
+    enterFrame,
+    tier: effectiveTier,
+    enterDir: enterDir ?? (autoSide < 0 ? "up-left" : "up-right"),
+    nearSide: autoSide,
+    nearScale: 1.28,
+    nearBlur: 13,
+    farScale: 0.72,
+  });
   if (frame < enterFrame) return null;
   const age = frame - enterFrame;
-  const pop = spring({ frame: age, fps, config: { damping: 14, stiffness: 240 } });
   const moveP = Math.min(1.2, age / 120);
+  const totalBlur = cam.blur + ent.blur;
 
   return (
     <div
@@ -703,17 +774,17 @@ export const NewspaperFrontPage: React.FC<{
         top: y,
         width,
         zIndex,
-        opacity: opacity * interpolate(age, [0, 3], [0, 1], { extrapolateRight: "clamp" }),
-        transform: `translate(${(driftX * moveP + cam.tx).toFixed(2)}px, ${(
-          interpolate(pop, [0, 1], [-72, 0]) +
+        opacity: opacity * ent.opacity,
+        transform: `translate(${(ent.tx + driftX * moveP + cam.tx).toFixed(2)}px, ${(
+          ent.ty +
           driftY * moveP +
           cam.ty
         ).toFixed(2)}px) rotate(${(rotateDeg + moveP * 0.8).toFixed(2)}deg) scale(${(
-          interpolate(pop, [0, 1], [1.12, 1]) *
+          ent.scale *
           (1 + 0.045 * moveP) *
           cam.scale
         ).toFixed(4)})`,
-        filter: `drop-shadow(0 18px 34px rgba(0,0,0,0.52))${cam.blur > 0.35 ? ` blur(${cam.blur.toFixed(2)}px)` : ""}`,
+        filter: `drop-shadow(0 18px 34px rgba(0,0,0,0.52))${totalBlur > 0.35 ? ` blur(${totalBlur.toFixed(2)}px)` : ""}`,
         pointerEvents: "none",
       }}
     >
@@ -980,11 +1051,16 @@ export const VideoBackdropLayer: React.FC<{
 }) => {
   const frame = useCurrentFrame();
   const cam = useCameraLayerTransform(depth);
+  const ent = useLayeredEntrance({
+    depth,
+    enterFrame: startFrame,
+    tier: "far",
+    farScale: 0.78,
+  });
   const revealMask = getBackdropRevealMask(cam.pan);
   if (frame < startFrame) return null;
 
   const age = frame - startFrame;
-  const fadeIn = interpolate(age, [0, 8], [0, 1], { extrapolateRight: "clamp" });
   // 转场窗口期内平滑交叉淡出/淡入：退场前半段彻底归零，进场过半后柔光浮现，配合全四边椭圆径向羽化 100% 根除 90° 硬直角边角！
   const panFade =
     cam.pan.phase === "exiting"
@@ -993,6 +1069,7 @@ export const VideoBackdropLayer: React.FC<{
       ? Math.max(0, (cam.pan.progress - 0.35) / 0.65)
       : 1;
   const slowZoom = 1.03 + Math.min(0.06, age * 0.00045);
+  const totalBlur = cam.blur + ent.blur;
 
   if (panFade <= 0.005) return null;
 
@@ -1015,13 +1092,15 @@ export const VideoBackdropLayer: React.FC<{
           right: -120,
           top: top - 80,
           height: height + 160,
-          opacity: opacity * fadeIn * panFade,
+          opacity: opacity * ent.opacity * panFade,
           mixBlendMode,
-          transform: `translate(${cam.tx.toFixed(1)}px, ${cam.ty.toFixed(1)}px) scale(${(
-            slowZoom * cam.scale
+          transform: `translate(${(cam.tx + ent.tx).toFixed(1)}px, ${(cam.ty + ent.ty).toFixed(1)}px) scale(${(
+            slowZoom *
+            cam.scale *
+            ent.scale
           ).toFixed(4)})`,
           transformOrigin: "50% 45%",
-          filter: `${filter}${cam.blur > 0.35 ? ` blur(${cam.blur.toFixed(2)}px)` : ""}`,
+          filter: `${filter}${totalBlur > 0.35 ? ` blur(${totalBlur.toFixed(2)}px)` : ""}`,
           WebkitMaskImage:
             "radial-gradient(ellipse 76% 64% at 50% 45%, rgba(0,0,0,1) 32%, rgba(0,0,0,0.68) 60%, rgba(0,0,0,0) 96%)",
           maskImage:
@@ -1052,6 +1131,9 @@ export const ArchivalFilmFrame: React.FC<{
   y: number;
   width: number;
   startFrame?: number;
+  enterDir?: PanDir;
+  entrance?: EntranceTier;
+  nearSide?: -1 | 1;
   rotateDeg?: number;
   depth?: number;
   driftX?: number;
@@ -1066,6 +1148,9 @@ export const ArchivalFilmFrame: React.FC<{
   y,
   width,
   startFrame = 0,
+  enterDir,
+  entrance,
+  nearSide,
   rotateDeg = -1.4,
   depth = 1.12,
   driftX = 14,
@@ -1075,14 +1160,24 @@ export const ArchivalFilmFrame: React.FC<{
   zIndex = 26,
 }) => {
   const frame = useCurrentFrame();
-  const { fps } = useVideoConfig();
   const cam = useCameraLayerTransform(depth);
+  const autoSide: -1 | 1 = nearSide ?? (x + width / 2 >= 540 ? 1 : -1);
+  const ent = useLayeredEntrance({
+    depth,
+    enterFrame: startFrame,
+    tier: entrance,
+    enterDir: enterDir ?? (autoSide > 0 ? "up-right" : "up-left"),
+    nearSide: autoSide,
+    nearScale: 1.32,
+    nearBlur: 14,
+    midDist: 235,
+  });
   if (frame < startFrame) return null;
 
   const age = frame - startFrame;
-  const pop = spring({ frame: age, fps, config: { damping: 15, stiffness: 220 } });
   const moveP = Math.min(1.2, age / 115);
   const videoH = Math.round((width - 28) * (9 / 16));
+  const totalBlur = cam.blur + ent.blur;
 
   return (
     <div
@@ -1093,17 +1188,17 @@ export const ArchivalFilmFrame: React.FC<{
         width,
         zIndex,
         pointerEvents: "none",
-        opacity: interpolate(age, [0, 5], [0, 1], { extrapolateRight: "clamp" }),
-        transform: `translate(${(driftX * moveP + cam.tx).toFixed(1)}px, ${(
-          interpolate(pop, [0, 1], [32, 0]) +
+        opacity: ent.opacity,
+        transform: `translate(${(ent.tx + driftX * moveP + cam.tx).toFixed(1)}px, ${(
+          ent.ty +
           driftY * moveP +
           cam.ty
         ).toFixed(1)}px) rotate(${rotateDeg}deg) scale(${(
-          interpolate(pop, [0, 1], [0.94, 1]) *
+          ent.scale *
           (1 + 0.04 * moveP) *
           cam.scale
         ).toFixed(4)})`,
-        filter: `drop-shadow(0 22px 42px rgba(0,0,0,0.68))${cam.blur > 0.35 ? ` blur(${cam.blur.toFixed(2)}px)` : ""}`,
+        filter: `drop-shadow(0 22px 42px rgba(0,0,0,0.68))${totalBlur > 0.35 ? ` blur(${totalBlur.toFixed(2)}px)` : ""}`,
       }}
     >
       {/* 胶片片基黑框 + 顶部/底部 16mm 齿孔装饰 */}
